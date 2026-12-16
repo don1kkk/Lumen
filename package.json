@@ -1,0 +1,18 @@
+{
+  "private": true,
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2",
+    "lucide-solid": "^0.468.0",
+    "pdfjs-dist": "^5.7.284",
+    "solid-js": "^1.9"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2",
+    "vite": "^6",
+    "vite-plugin-solid": "^2"
+  }
+}

@@ -1,0 +1,23 @@
+C Отказано в доступе. (os error 5)
+C mft=false entries=661630 elapsed=20.9306772s approx_bytes=39327513
+explorer.exe n=50 p50=476.4µs p95=1.0047ms
+readme n=50 p50=604.8µs p95=787.4µs
+pdf n=50 p50=692.6µs p95=897.9µs
+отч n=3 p50=855.9µs p95=1.4047ms
+rs n=50 p50=766.1µs p95=989.3µs
+a n=50 p50=1.3694ms p95=1.8604ms
+D Отказано в доступе. (os error 5)
+D mft=false entries=368410 elapsed=9.3202479s approx_bytes=16794153
+explorer.exe n=0 p50=2.1458ms p95=2.8891ms
+readme n=50 p50=347.9µs p95=489.5µs
+pdf n=50 p50=5.8849ms p95=7.685ms
+отч n=1 p50=761.3µs p95=1.3096ms
+rs n=50 p50=8.6429ms p95=9.9274ms
+a n=50 p50=446µs p95=760.7µs
+Combined entries=1030040 bytes=56121666
+explorer.exe p50=1.2467ms p95=1.5869ms
+readme p50=1.9082ms p95=2.3131ms
+pdf p50=1.6072ms p95=1.9456ms
+отч p50=2.2343ms p95=3.0567ms
+rs p50=1.5785ms p95=1.9179ms
+a p50=3.0471ms p95=4.0106ms

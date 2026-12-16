@@ -1,0 +1,9 @@
+PRAGMA journal_mode=WAL;
+PRAGMA foreign_keys=ON;
+CREATE TABLE IF NOT EXISTS volumes(id TEXT PRIMARY KEY, mount TEXT NOT NULL, journal INTEGER, next_usn INTEGER);
+CREATE TABLE IF NOT EXISTS nodes(volume TEXT REFERENCES volumes(id), frn INTEGER NOT NULL, parent INTEGER NOT NULL, name TEXT NOT NULL, attrs INTEGER NOT NULL, PRIMARY KEY(volume,frn)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS children ON nodes(volume,parent,name);
+CREATE VIEW IF NOT EXISTS folders AS SELECT * FROM nodes WHERE attrs & 16;
+CREATE VIEW IF NOT EXISTS files AS SELECT * FROM nodes WHERE (attrs & 16)=0;
+CREATE TABLE IF NOT EXISTS metadata(volume TEXT,frn INTEGER,bytes INTEGER,modified_utc INTEGER,PRIMARY KEY(volume,frn),FOREIGN KEY(volume,frn) REFERENCES nodes ON DELETE CASCADE) WITHOUT ROWID;
+PRAGMA user_version=1;

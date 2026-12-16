@@ -1,0 +1,22 @@
+C mft=true entries=656102 elapsed=3.0965511s approx_bytes=45312235
+explorer.exe n=50 p50=644.9µs p95=944.6µs
+readme n=50 p50=756.5µs p95=1.4399ms
+pdf n=50 p50=859.1µs p95=1.2061ms
+отч n=3 p50=861.3µs p95=1.3868ms
+rs n=50 p50=872.5µs p95=1.0947ms
+a n=50 p50=1.5232ms p95=1.9881ms
+USN create=true rename=true delete=true 16.0925ms
+D mft=true entries=368700 elapsed=1.3572834s approx_bytes=20485286
+explorer.exe n=0 p50=1.6901ms p95=2.4716ms
+readme n=50 p50=453.7µs p95=690.4µs
+pdf n=50 p50=5.0023ms p95=5.3204ms
+отч n=1 p50=559µs p95=770.6µs
+rs n=50 p50=8.4038ms p95=10.9001ms
+a n=50 p50=518.5µs p95=837.8µs
+Combined entries=1024802 bytes=65797521
+explorer.exe p50=5.6237ms p95=6.5732ms
+readme p50=1.8592ms p95=2.3866ms
+pdf p50=1.6517ms p95=2.0558ms
+отч p50=2.1126ms p95=2.5653ms
+rs p50=1.7489ms p95=2.1827ms
+a p50=3.0515ms p95=3.8227ms

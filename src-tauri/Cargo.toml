@@ -1,0 +1,32 @@
+[package]
+name="lumen"
+version="0.3.0"
+edition="2021"
+default-run="lumen"
+[features]
+default= ["desktop"]
+desktop= ["tauri", "tauri-build", "tauri-plugin-global-shortcut", "image", "base64", "rusqlite", "trash"]
+[build-dependencies]
+tauri-build= {version="2",optional=true, features = [] }
+[dependencies]
+nucleo-matcher="0.3"
+rayon="1"
+serde= {version="1",features= ["derive"] }
+tauri= {version="2",optional=true, features = ["tray-icon"] }
+tauri-plugin-global-shortcut= {version="2",optional=true}
+rusqlite= {version="0.32",features= ["bundled"],optional=true}
+image= {version="0.25",default-features=false,features= ["png", "jpeg", "webp"],optional=true}
+base64= {version="0.22",optional=true}
+trash = { optional=true, version = "5", default-features = false, features= ["coinit_multithreaded"] }
+[[bin]]
+name="lumen"
+path="src/main.rs"
+required-features= ["desktop"]
+
+[[bin]]
+name="collect"
+path="src/bin/collect.rs"
+required-features= ["rusqlite"]
+
+
+

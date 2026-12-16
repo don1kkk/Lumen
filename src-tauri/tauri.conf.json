@@ -1,0 +1,28 @@
+{
+  "productName": "Lumen",
+  "identifier": "local.lumen.desktop",
+  "version": "0.3.0",
+  "build": { "beforeBuildCommand": "npm run build", "frontendDist": "../dist" },
+  "app": {
+    "windows": [
+      {
+        "title": "Lumen",
+        "visible": false,
+        "dragDropEnabled": false,
+        "width": 1090,
+        "height": 660,
+        "minWidth": 820,
+        "minHeight": 440,
+        "center": true,
+        "decorations": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self' 'unsafe-inline'"
+    }
+  },
+  "bundle": { "active": true, "targets": ["nsis"], "icon": ["icons/icon.ico"] }
+}
+
+
+
