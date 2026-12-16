@@ -15,6 +15,7 @@ fn signature(s: &str) -> u64 {
 #[derive(Default)]
 pub struct Disk {
     drive: char,
+    root: Option<PathBuf>,
     cursor: (u64, u64),
     // One UTF-8 arena, no absolute paths or duplicate lowercase strings.
     names: String,
@@ -32,13 +33,22 @@ pub struct Disk {
 }
 impl Disk {
     pub fn walk(drive: char) -> io::Result<Self> {
+        Self::scan_tree(drive, None)
+    }
+    pub fn profile(root: PathBuf) -> io::Result<Self> {
+        Self::scan_tree('\0', Some(root))
+    }
+    fn scan_tree(drive: char, base: Option<PathBuf>) -> io::Result<Self> {
         use std::os::windows::fs::MetadataExt;
         let mut d = Self {
             drive,
             dense: true,
             ..Self::default()
         };
-        let root = PathBuf::from(format!("{drive}:\\"));
+        let root = base
+            .clone()
+            .unwrap_or_else(|| PathBuf::from(format!("{drive}:\\")));
+        d.root = base;
         let mut queue = vec![(root, 5u64)];
         let mut next = 16u64;
         while let Some((folder, parent)) = queue.pop() {
@@ -49,7 +59,23 @@ impl Disk {
             };
             for entry in entries.flatten() {
                 let Ok(meta) = entry.metadata() else { continue };
-                let name = entry.file_name().to_string_lossy().into_owned();
+                let Ok(name) = entry.file_name().into_string() else {
+                    continue;
+                };
+                if d.root.is_some()
+                    && (name.starts_with('.')
+                        || meta.file_attributes() & 0x1404 != 0
+                        || matches!(
+                            name.to_ascii_lowercase().as_str(),
+                            "appdata"
+                                | "node_modules"
+                                | "target"
+                                | "system volume information"
+                                | "$recycle.bin"
+                        ))
+                {
+                    continue;
+                }
                 if meta.is_dir() && meta.file_attributes() & (0x400 | 0x1000) == 0 {
                     queue.push((entry.path(), next));
                 }
@@ -212,7 +238,10 @@ impl Disk {
                 if name != "." {
                     parts.push(name)
                 }
-                let mut path = PathBuf::from(format!("{}:\\", self.drive));
+                let mut path = self
+                    .root
+                    .clone()
+                    .unwrap_or_else(|| PathBuf::from(format!("{}:\\", self.drive)));
                 for part in parts.into_iter().rev() {
                     path.push(part)
                 }

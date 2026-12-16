@@ -13,17 +13,13 @@ use tauri::{Emitter, Manager, State};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 enum Snapshot {
     Volume(catalog::Catalog),
-    Local(lumen::Index, Vec<(Arc<PathBuf>, std::ffi::OsString)>),
+    Local(lumen::live::Disk),
 }
 impl Snapshot {
     fn find(&self, q: &str) -> Vec<PathBuf> {
         match self {
             Self::Volume(c) => c.find(q),
-            Self::Local(idx, paths) => idx
-                .search(q, 100)
-                .into_iter()
-                .map(|i| paths[i].0.join(&paths[i].1))
-                .collect(),
+            Self::Local(idx) => idx.search(q, 100),
         }
     }
 }
@@ -33,51 +29,6 @@ fn root() -> PathBuf {
         .map(PathBuf::from)
         .filter(|p| p.is_absolute() && p.is_dir())
         .unwrap_or_else(|| PathBuf::from(std::env::var_os("USERPROFILE").unwrap()))
-}
-// Only walk directories accessible to the current user. Don't follow junctions or hydrate cloud files.
-fn local(root: PathBuf) -> Snapshot {
-    use std::os::windows::fs::MetadataExt;
-    let mut stack = vec![root];
-    let mut paths = vec![];
-    while let Some(dir) = stack.pop() {
-        let dir = Arc::new(dir);
-        let Ok(entries) = fs::read_dir(&*dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().to_lowercase();
-            if name.starts_with('.')
-                || matches!(
-                    name.as_str(),
-                    "appdata"
-                        | "node_modules"
-                        | "target"
-                        | "system volume information"
-                        | "$recycle.bin"
-                )
-            {
-                continue;
-            }
-            let Ok(meta) = entry.metadata() else { continue };
-            if meta.file_attributes() & (0x400 | 0x1000 | 0x4) != 0 {
-                continue;
-            }
-            if meta.is_dir() {
-                stack.push(entry.path())
-            }
-            paths.push((dir.clone(), entry.file_name()))
-        }
-    }
-    paths.sort_unstable();
-    Snapshot::Local(
-        lumen::Index::new(
-            paths
-                .iter()
-                .map(|p| p.1.to_string_lossy().into_owned())
-                .collect(),
-        ),
-        paths,
-    )
 }
 type Store = Arc<RwLock<Option<Arc<Snapshot>>>>;
 #[derive(serde::Serialize)]
@@ -240,16 +191,18 @@ fn action(path: PathBuf, op: String, name: Option<String>) -> Result<(), String>
             .map_err(|e| e.to_string());
     }
     let name = name.ok_or("Нет имени")?;
-    if name.is_empty() || name.contains(['/', '\\', ':']) || name == "." || name == ".." {
+    if name.is_empty()
+        || name.ends_with([' ', '.'])
+        || name
+            .chars()
+            .any(|c| c.is_control() || r#"<>:"/\|?*"#.contains(c))
+    {
         return Err("Недопустимое имя".into());
     }
     match op.as_str() {
         "mkdir" => fs::create_dir(path.join(name)),
         "rename" => {
             let dest = path.with_file_name(name);
-            if dest.try_exists().map_err(|e| e.to_string())? {
-                return Err("Имя занято".into());
-            }
             // MoveFileW refuses replacement even if another process wins the race.
             use std::os::windows::ffi::OsStrExt;
             #[link(name = "kernel32")]
@@ -276,7 +229,9 @@ async fn refresh(store: State<'_, Store>, link: State<'_, worker::Link>) -> Resu
     let db_path = std::env::var_os("LUMEN_DB");
     let snapshot = tauri::async_runtime::spawn_blocking(move || {
         let Some(path) = db_path else {
-            return Ok(local(root()));
+            return lumen::live::Disk::profile(root())
+                .map(Snapshot::Local)
+                .map_err(|e| e.to_string());
         };
         rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .and_then(|db| catalog::Catalog::load(&db))
@@ -296,6 +251,23 @@ async fn transfer(files: Vec<PathBuf>, folder: PathBuf, op: String) -> Result<()
     tauri::async_runtime::spawn_blocking(move || {
         if op == "trash" {
             return trash::delete_all(files).map_err(|e| e.to_string());
+        }
+        // Reject predictable batch conflicts before modifying any source.
+        // The actual operations must still refuse overwrite after this check.
+        let mut targets = std::collections::HashSet::new();
+        let parent = folder.canonicalize().map_err(|e| e.to_string())?;
+        for source in &files {
+            let name = source.file_name().ok_or("Нельзя переносить корень диска")?;
+            let dest = folder.join(name);
+            if dest.try_exists().map_err(|e| e.to_string())?
+                || !targets.insert(name.to_string_lossy().to_lowercase())
+            {
+                return Err(format!("Имя занято · {}", dest.display()));
+            }
+            let src = source.canonicalize().map_err(|e| e.to_string())?;
+            if parent.starts_with(src) {
+                return Err("Нельзя переносить папку в себя".into());
+            }
         }
         for source in files {
             let name = source.file_name().ok_or("Нельзя переносить корень диска")?;
@@ -381,6 +353,33 @@ async fn volumes(
     .await
     .map_err(|e| e.to_string())?
 }
+#[tauri::command]
+fn hotkey(
+    app: tauri::AppHandle,
+    current: State<std::sync::Mutex<String>>,
+    combo: Option<String>,
+) -> Result<String, String> {
+    let mut old = current.lock().unwrap();
+    if let Some(new) = combo {
+        if !matches!(
+            new.as_str(),
+            "Alt+Space" | "Ctrl+Alt+Space" | "Ctrl+Shift+Space" | "Ctrl+Alt+L"
+        ) {
+            return Err("Неизвестное сочетание".into());
+        }
+        if *old != new {
+            app.global_shortcut()
+                .register(new.as_str())
+                .map_err(|_| "Сочетание уже занято")?;
+            if !old.is_empty() && app.global_shortcut().unregister(old.as_str()).is_err() {
+                let _ = app.global_shortcut().unregister(new.as_str());
+                return Err("Не удалось снять предыдущую комбинацию".into());
+            }
+            *old = new;
+        }
+    }
+    Ok(old.clone())
+}
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("--mft-worker") {
         if let Some(pid) = std::env::args().nth(2).and_then(|p| p.parse().ok()) {
@@ -410,14 +409,85 @@ fn main() {
             desktop::install(app)?;
             desktop::watch(app.handle().clone(), root());
             let combo = std::env::var("LUMEN_HOTKEY").unwrap_or_else(|_| "Alt+Space".into());
-            if app.global_shortcut().register(combo.as_str()).is_err() {
-                let _ = app.global_shortcut().register("Ctrl+Alt+Space");
-            }
+            let registered = [combo, "Ctrl+Alt+Space".into()]
+                .into_iter()
+                .find(|c| app.global_shortcut().register(c.as_str()).is_ok())
+                .unwrap_or_default();
+            app.manage(std::sync::Mutex::new(registered));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            home, list, preview, action, refresh, transfer, quit, drives, volumes
+            home, list, preview, action, refresh, transfer, quit, drives, volumes, hotkey
         ])
         .run(tauri::generate_context!())
         .expect("Lumen startup failed")
+}
+
+#[cfg(test)]
+mod operations {
+    use super::*;
+    fn run(root: &PathBuf, files: &[PathBuf], op: &str) -> Result<(), String> {
+        tauri::async_runtime::block_on(transfer(files.to_vec(), root.clone(), op.into()))
+    }
+
+    #[test]
+    fn file_workflow() {
+        let root = std::env::temp_dir().join(format!("lumen-qa-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let dir = root.join("Документы");
+        action(root.clone(), "mkdir".into(), Some("Документы".into())).unwrap();
+        assert!(action(root.clone(), "mkdir".into(), Some("Документы".into())).is_err());
+        let a = root.join("A.txt");
+        let b = root.join("B.bin");
+        fs::write(&a, "Привет").unwrap();
+        fs::write(&b, [0, 255]).unwrap();
+        let read = |p| tauri::async_runtime::block_on(preview(p));
+        assert_eq!(read(a.clone()), Some(("text".into(), "Привет".into())));
+        assert!(read(b.clone()).is_none());
+        let png = root.join("sample.png");
+        image::RgbImage::new(8, 8).save(&png).unwrap();
+        assert_eq!(read(png).unwrap().0, "image");
+        let pdf = root.join("sample.pdf");
+        fs::write(&pdf, b"%PDF-1.4\n%%EOF").unwrap();
+        assert_eq!(read(pdf.clone()).unwrap().0, "pdf");
+        fs::File::create(&pdf).unwrap().set_len(12_000_001).unwrap();
+        assert!(read(pdf).is_none());
+        assert!(action(a.clone(), "rename".into(), Some("B.bin".into())).is_err());
+        assert!(action(a.clone(), "rename".into(), Some("../B".into())).is_err());
+        run(&dir, &[a.clone(), b.clone()], "copy").unwrap();
+        assert!(run(&dir, &[a.clone()], "copy").is_err());
+        assert_eq!(fs::read(dir.join("B.bin")).unwrap(), [0, 255]);
+        assert_eq!(fs::read_to_string(dir.join("A.txt")).unwrap(), "Привет");
+        assert!(run(&dir, &[dir.clone()], "copy").is_err());
+        let out = root.join("out");
+        fs::create_dir(&out).unwrap();
+        run(&out, &[dir.clone()], "copy").unwrap();
+        assert_eq!(fs::read(out.join("Документы/B.bin")).unwrap(), [0, 255]);
+        fs::write(out.join("B.bin"), "existing").unwrap();
+        assert!(run(&out, &[a.clone(), b.clone()], "move").is_err());
+        assert!(a.exists() && b.exists());
+        assert_eq!(fs::read(out.join("B.bin")).unwrap(), b"existing");
+        fs::remove_file(out.join("B.bin")).unwrap();
+        run(&out, &[a.clone(), b.clone()], "move").unwrap();
+        assert!(!a.exists() && !b.exists());
+        action(out.join("A.txt"), "rename".into(), Some("Тест.txt".into())).unwrap();
+        assert!(out.join("Тест.txt").exists());
+        run(
+            &root,
+            &[out.join("Тест.txt"), out.join("Документы")],
+            "trash",
+        )
+        .unwrap();
+        assert!(!out.join("Тест.txt").exists() && !out.join("Документы").exists());
+        run(&out, &[dir.clone()], "move").unwrap();
+        assert!(!dir.exists());
+        let case = action(out.join("B.bin"), "rename".into(), Some("b.bin".into()));
+        let invalid = action(root.clone(), "mkdir".into(), Some("trailing.".into()));
+        fs::remove_dir_all(&root).unwrap();
+        assert!(
+            case.is_ok(),
+            "case rename {case:?}, trailing dot {invalid:?}"
+        );
+        assert!(invalid.is_err());
+    }
 }

@@ -1,7 +1,7 @@
 {
   "productName": "Lumen",
   "identifier": "local.lumen.desktop",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "build": { "beforeBuildCommand": "npm run build", "frontendDist": "../dist" },
   "app": {
     "windows": [
@@ -23,6 +23,7 @@
   },
   "bundle": { "active": true, "targets": ["nsis"], "icon": ["icons/icon.ico"] }
 }
+
 
 
 

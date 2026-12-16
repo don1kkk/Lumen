@@ -8,6 +8,7 @@ import {
 } from "solid-js";
 import {
   Search,
+  Settings,
   Folder,
   File,
   FileImage,
@@ -115,7 +116,14 @@ const date = (n) =>
 const latin="qwertyuiop[]asdfghjkl;'zxcvbnm,.",rus="йцукенгшщзхъфывапролджэячсмитьбю"
 const swap=s=>[...s].map(c=>latin.includes(c)?rus[latin.indexOf(c)]:rus.includes(c)?latin[rus.indexOf(c)]:c).join("")
 function App() {
-  const [recent,setRecent]=signal(JSON.parse(localStorage.lumenQueries||"[]"))
+  const savedList=k=>{try{const v=JSON.parse(localStorage[k]||"[]");return Array.isArray(v)?v.filter(x=>typeof x==="string"):[]}catch{return []}}
+  const [recent,setRecent]=signal(savedList("lumenQueries"))
+  const [prefs,settings]=signal(false),[combo,setCombo]=signal(""),[warning,warn]=signal(""),[tracking,track]=signal(localStorage.track!=="off"),[correct,correctLayout]=signal(localStorage.correct!=="off"),[auto,autoRefresh]=signal(localStorage.auto!=="off"),[peek,peekSearch]=signal(localStorage.peek!=="off");
+  async function shortcut(value){
+    warn("")
+    try{const actual=await invoke("hotkey",{combo:value||null});setCombo(actual);if(value)localStorage.shortcut=actual}
+    catch(e){warn(String(e));setCombo(await invoke("hotkey",{combo:null}))}
+  }
   function remember(items){setRecent(items);localStorage.lumenQueries=JSON.stringify(items)}
   const [tabs, T] = signal([]),
     [tab, I] = signal(0),
@@ -141,7 +149,7 @@ function App() {
     [live, W] = signal(false),
     [busy, F] = signal(false),
     [dark, Y] = signal(localStorage.theme === "dark"),
-    [pins, save] = signal(JSON.parse(localStorage.pins || "[]"));
+    [pins, save] = signal(savedList("pins"));
   let view,
     input,
     addr,
@@ -159,7 +167,7 @@ function App() {
     let a = data(),
       key = q().trim().toLowerCase();
     if (global() && key) return a;
-    if (key){const alt=swap(key); a = a.filter((r) => r.name.toLowerCase().includes(key)||r.name.toLowerCase().includes(alt));}
+    if (key){const alt=correct()?swap(key):key; a = a.filter((r) => {const name=r.name.toLowerCase();return name.includes(key)||name.includes(alt)});}
     const [field, dir] = sort();
     const val = (r) => (field === "type" ? kind(r) : r[field]);
     const cmp = new Intl.Collator("ru", { numeric: true, sensitivity: "base" });
@@ -222,7 +230,7 @@ function App() {
     p.replace(/\\[^\\]+\\?$/, "").replace(/^([a-z]):$/i, "$1:\\");
   function open(r = focus()) {
     if (!r) return;
-    if(global()&&q().trim())remember([q().trim(),...recent().filter(x=>x!==q().trim())].slice(0,8))
+    if(tracking()&&global()&&q().trim())remember([q().trim(),...recent().filter(x=>x!==q().trim())].slice(0,8))
     if (r.dir) go(r.path);
     else invoke("action", { op: "open", path: r.path }).catch(E);
   }
@@ -232,8 +240,9 @@ function App() {
     localStorage.pins = JSON.stringify(pins());
   }
   function search() {
+    settings(false);
     G(true);
-    J(true);
+    J(peek());
     Q("");
     input.focus();
   }
@@ -281,10 +290,12 @@ function App() {
     add(h);
     D(await invoke("drives"));
     refresh();
+    shortcut(localStorage.shortcut);
     win.listen("launcher", search);
     win.listen("startup-error",()=>E("Windows не удалось изменить автозапуск"));
     let timer;
-    win.listen("files-changed",()=>{clearTimeout(timer);timer=setTimeout(()=>{if(live())return;if(loading||edit()) {timer=setTimeout(refresh,2000);return} refresh()},1500)});
+    const scheduled=()=>{if(live()||!auto())return;if(loading||edit()||busy()){timer=setTimeout(scheduled,1500);return}refresh()}
+    win.listen("files-changed",()=>{if(live()||!auto())return;clearTimeout(timer);timer=setTimeout(scheduled,1500)});
     setInterval(() => {
       if (live()) volumes();
     }, 1000);
@@ -301,7 +312,7 @@ function App() {
     E("");
     invoke("list", { path: dir, q: query || null })
       .then(async(a) => {
-        if(seq===id&&query&&!a.length&&swap(query)!==query)a=await invoke("list",{path:dir,q:swap(query)})
+        if(seq===id&&correct()&&query&&!a.length&&swap(query)!==query)a=await invoke("list",{path:dir,q:swap(query)})
         if (seq === id) {
           const old = data();
           if (
@@ -415,6 +426,8 @@ function App() {
     }
   }
   function keys(e) {
+    if(prefs()){if(e.key==="Escape")settings(false);return}
+    if(e.ctrlKey&&e.code==="Comma"&&!edit()){e.preventDefault();settings(true);return}
     const key = e.key,
       ctrl = e.ctrlKey,
       typing = e.target.tagName === "INPUT";
@@ -605,6 +618,7 @@ function App() {
             <Plus />
           </button>
         </div>
+        <button title="Настройки · Ctrl + ," onClick={()=>settings(true)}><Settings/></button>
         <button
           title="Смена темы"
           onClick={() => {
@@ -1045,6 +1059,16 @@ function App() {
           </div>
         )}
       </Show>
+      <Show when={prefs()}><div class="overlay" onClick={e=>{if(e.target===e.currentTarget)settings(false)}}>
+      <div class="preferences" role="dialog" aria-label="Настройки">
+      <header><Settings/><b>Настройки</b><button title="Закрыть" onClick={()=>settings(false)}><X/></button></header>
+      <label>Поиск по индексу<select value={combo()} onChange={e=>shortcut(e.currentTarget.value)}>
+      <For each={[...new Set([combo(),"Alt+Space","Ctrl+Alt+Space","Ctrl+Shift+Space","Ctrl+Alt+L"])]}>{s=><option value={s} selected={combo()===s}>{s||"Не назначено"}</option>}</For></select></label>
+      <Show when={warning()}><p>{warning()}</p></Show>
+      <For each={[["Тёмная тема",dark,Y,"theme"],["Проверять другую раскладку",correct,correctLayout,"correct"],["Показывать превью при поиске",peek,peekSearch,"peek"],["Обновлять индекс профиля автоматически",auto,autoRefresh,"auto"],["Запоминать поисковые запросы",tracking,track,"track"]]}>{([label,value,set,key])=><label>{label}<input type="checkbox" checked={value()} onChange={e=>{const v=e.currentTarget.checked;set(v);localStorage[key]=key==="theme"?(v?"dark":"light"):(v?"on":"off");if(key==="track"&&!v)remember([]);if(key==="auto"&&v)refresh();if(key==="correct")reload()}}/></label>}</For>
+      <button disabled={!recent().length} onClick={()=>remember([])}>Очистить историю ({recent().length})</button>
+      <p>Автозапуск настраивается правой кнопкой по значку Lumen в трее. Изменения сохраняются на этом компьютере.</p>
+      <footer>Lumen 0.3.1 · Windows x64<button class="confirm" onClick={()=>settings(false)}>Готово</button></footer></div></div></Show>
     </main>
   );
 }
